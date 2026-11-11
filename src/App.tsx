@@ -3,42 +3,55 @@ import WagonSelector from './components/WagonSelector';
 import SearchParamsForm from './components/SearchParamsForm';
 import ResultPanel from './components/ResultPanel';
 import SchemeDiagram from './components/SchemeDiagram';
+import { WAGON_TYPES } from './data/presets';
 import { search } from './utils/solver';
-import { isCustomWagon, loadCustomWagons, saveCustomWagons } from './utils/customWagons';
+import { loadCustomWagons, saveCustomWagons } from './utils/customWagons';
 import type { SearchParams, SearchResult, WagonType } from './utils/types';
 import './App.css';
 
 const DEFAULT_PARAMS: SearchParams = {
+  // Секций всегда две; задаётся длина каждой секции, а зазор перебирается.
+  sectionLength: 7980,
   sectionCount: 2,
   equalSections: true,
   sectionMin: 3000,
   sectionMax: 8000,
-  sectionStep: 100,
+  sectionStep: 10,
   gapMin: 1000,
-  gapMax: 7000,
-  gapStep: 100,
+  gapMax: 3000,
+  gapStep: 10,
   margin: 100,
   marginFloor: 50,
   totalMax: 25000,
 };
 
 function App() {
-  // Свои вагоны восстанавливаются из хранилища, пресеты каждый раз заново
-  const [wagons, setWagons] = useState<WagonType[]>(() => loadCustomWagons());
+  // Пресеты и свои вагоны — один общий список; свои хранятся в localStorage.
+  const [customWagons, setCustomWagons] = useState<WagonType[]>(() => loadCustomWagons());
+  const [selectedIds, setSelectedIds] = useState<string[]>(() => loadCustomWagons().map((w) => w.id));
   const [params, setParams] = useState<SearchParams>(DEFAULT_PARAMS);
   const [result, setResult] = useState<SearchResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [selectedWagonId, setSelectedWagonId] = useState<string>('');
   const [nextWagonId, setNextWagonId] = useState<string>('');
-  const [shownResult, setShownResult] = useState<SearchResult | null>(null);
   const svgHostRef = useRef<HTMLDivElement>(null);
+
+  const allWagons = useMemo(() => [...WAGON_TYPES, ...customWagons], [customWagons]);
+  const wagons = useMemo(
+    () => allWagons.filter((w) => selectedIds.includes(w.id)),
+    [allWagons, selectedIds],
+  );
 
   const canCalculate = wagons.length > 0;
 
-  /** Любое изменение состава сохраняет в файл только свои вагоны. */
-  const updateWagons = (next: WagonType[]) => {
-    setWagons(next);
-    saveCustomWagons(next.filter(isCustomWagon));
+  /** Изменение списка своих вагонов сразу сохраняется в хранилище. */
+  const updateCustomWagons = (next: WagonType[]) => {
+    setCustomWagons(next);
+    saveCustomWagons(next);
+  };
+
+  const toggleWagon = (id: string) => {
+    setSelectedIds((ids) => (ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]));
   };
 
   const calculate = () => {
@@ -48,7 +61,6 @@ function App() {
       try {
         const res = search(wagons, params);
         setResult(res);
-        setShownResult(res);
         if (!res.evaluation.wagonReports.some((r) => r.wagon.id === selectedWagonId)) {
           setSelectedWagonId(res.evaluation.wagonReports[0]?.wagon.id ?? '');
         }
@@ -58,33 +70,13 @@ function App() {
       } catch (err) {
         console.error('Подбор конфигурации не удался', err);
         setResult(null);
-        setShownResult(null);
       } finally {
         setBusy(false);
       }
     }, 30);
   };
 
-  const selectAlternative = (index: number) => {
-    if (!result) return;
-    const alt = result.alternatives[index];
-    if (!alt) return;
-    const geometryFeasible = alt.evaluation.currentFailures === 0 && alt.evaluation.nextFailures === 0;
-    const status = alt.evaluation.ok
-      ? 'ok'
-      : geometryFeasible || alt.evaluation.minCurrentMargin >= params.marginFloor
-        ? 'caution'
-        : 'impossible';
-    setShownResult({
-      ...result,
-      best: alt.candidate,
-      evaluation: alt.evaluation,
-      perfect: alt.evaluation.ok,
-      status,
-    });
-  };
-
-  const shown = shownResult ?? result;
+  const shown = result;
 
   const selectedWagon: WagonType | null = useMemo(() => {
     if (!shown) return null;
@@ -150,63 +142,68 @@ function App() {
     img.src = url;
   };
 
+  const diagram =
+    shown && selectedWagon && nextWagon && shown.evaluation.sections.length > 0 ? (
+      <div ref={svgHostRef} className="overflow-x-auto rounded-xl border border-neutral-200/80 bg-white p-1 sm:p-1.5">
+        <SchemeDiagram
+          evaluation={shown.evaluation}
+          wagon={selectedWagon}
+          nextWagon={nextWagon}
+          margin={params.margin}
+          width={1100}
+        />
+      </div>
+    ) : undefined;
+
   return (
-    <div className="min-h-screen bg-gray-50 py-4">
-      <div className="container mx-auto px-4 max-w-7xl">
-        <header className="mb-4">
-          <h1 className="text-xl font-bold text-gray-800">Конфигуратор весовой платформы</h1>
+    <div className="min-h-screen bg-[#fafaf9] text-neutral-900">
+      <div className="mx-auto max-w-[1400px] px-5 pb-16 sm:px-8 lg:px-12">
+        <header className="flex flex-wrap items-baseline justify-between gap-x-8 gap-y-1 border-b border-neutral-200/80 py-8">
+          <h1 className="text-[22px] font-semibold leading-none tracking-tight">
+            Конфигуратор весовой платформы
+          </h1>
+          <p className="text-[11px] uppercase tracking-[0.16em] text-neutral-400">
+            расчёт по геометрии вагонов
+          </p>
         </header>
 
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="lg:col-span-1 space-y-4">
-            <div className="bg-white p-4 rounded-lg shadow">
-              <WagonSelector selected={wagons} onChange={updateWagons} />
-            </div>
-            <div className="bg-white p-4 rounded-lg shadow">
+        <div className="grid gap-12 pt-10 lg:grid-cols-[minmax(300px,340px)_minmax(0,1fr)] lg:gap-16">
+          <aside className="space-y-9">
+            <WagonSelector
+              custom={customWagons}
+              selectedIds={selectedIds}
+              onChangeCustom={updateCustomWagons}
+              onToggle={toggleWagon}
+            />
+
+            <div className="border-t border-neutral-200/80 pt-9">
               <SearchParamsForm params={params} onChange={setParams} onCalculate={calculate} busy={busy} />
               {!canCalculate && (
-                <p className="text-xs text-gray-400 mt-2">Отметьте хотя бы один тип вагона.</p>
+                <p className="mt-3 text-[11px] text-neutral-400">Отметьте хотя бы один вагон.</p>
               )}
             </div>
-          </div>
+          </aside>
 
-          <div className="lg:col-span-2 space-y-4">
+          <main className="min-w-0">
             {shown ? (
-              <>
-                {selectedWagon && nextWagon && shown.evaluation.sections.length > 0 && (
-                  <div className="bg-white p-4 rounded-lg shadow">
-                    <div ref={svgHostRef} className="overflow-x-auto">
-                      <SchemeDiagram
-                        evaluation={shown.evaluation}
-                        wagon={selectedWagon}
-                        nextWagon={nextWagon}
-                        margin={params.margin}
-                        width={1100}
-                      />
-                    </div>
-                  </div>
-                )}
-                <div className="bg-white p-4 rounded-lg shadow">
-                  <ResultPanel
-                    result={shown}
-                    margin={params.margin}
-                    selectedWagonId={selectedWagonId}
-                    onSelectWagon={setSelectedWagonId}
-                    nextWagonId={nextWagon?.id ?? ''}
-                    onSelectNextWagon={setNextWagonId}
-                    onSelectAlternative={selectAlternative}
-                    onDownloadPng={downloadPng}
-                  />
-                </div>
-              </>
+              <ResultPanel
+                result={shown}
+                margin={params.margin}
+                selectedWagonId={selectedWagonId}
+                onSelectWagon={setSelectedWagonId}
+                nextWagonId={nextWagon?.id ?? ''}
+                onSelectNextWagon={setNextWagonId}
+                onDownloadPng={downloadPng}
+                diagram={diagram}
+              />
             ) : (
-              <div className="bg-white p-5 rounded-lg shadow h-full flex items-center justify-center">
-                <p className="text-gray-500 text-center max-w-md text-sm">
-                  Отметьте вагоны, задайте параметры и нажмите «Подобрать конфигурацию».
+              <div className="grid min-h-[440px] place-items-center rounded-xl border border-dashed border-neutral-200/90">
+                <p className="max-w-[260px] text-center text-[13px] leading-relaxed text-neutral-400">
+                  Отметьте вагоны, задайте параметры и запустите подбор конфигурации.
                 </p>
               </div>
             )}
-          </div>
+          </main>
         </div>
       </div>
     </div>

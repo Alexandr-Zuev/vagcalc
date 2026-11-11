@@ -305,6 +305,54 @@ test('альтернативы отсортированы не хуже осно
   }
 });
 
+// ── Режим заданной длины секции и диапазона зазора ─────────────────────────
+const SEC = { ...P, sectionLength: 7980, gapMin: 1000, gapMax: 3000, gapStep: 10 };
+
+test('длина секции: две секции заданной длины, зазор из диапазона', () => {
+  const r = search([covered], SEC);
+  assert.deepEqual(r.best.lengths, [7980, 7980]);
+  assert.equal(r.best.gaps.length, 1, 'зазор между секциями один');
+  assert.ok(r.best.gaps[0] >= 1000 && r.best.gaps[0] <= 3000, `зазор ${r.best.gaps[0]} вне диапазона`);
+  assert.equal(r.best.total, 2 * 7980 + r.best.gaps[0]);
+  assert.equal(r.evaluation.total, r.best.total);
+});
+
+test('длина секции: зазор кратен шагу перебора', () => {
+  const r = search([covered], { ...SEC, gapMax: 1200, gapStep: 100 });
+  assert.ok(r.best.gaps[0] >= 1000 && r.best.gaps[0] <= 1200);
+  assert.equal(r.best.gaps[0] % 100, 0);
+  for (const alt of r.alternatives) {
+    assert.equal(alt.candidate.gaps[0] % 100, 0);
+  }
+});
+
+test('длина секции: у всех альтернатив та же длина секций', () => {
+  const r = search([covered], SEC);
+  for (const alt of r.alternatives) {
+    assert.deepEqual(alt.candidate.lengths, [7980, 7980]);
+  }
+});
+
+test('длина секции: пустой диапазон зазоров объясняется, а не падает', () => {
+  const r = search([covered], { ...SEC, gapMin: 3000, gapMax: 1000 });
+  assert.equal(r.status, 'impossible');
+  assert.ok(r.message);
+});
+
+test('длина секции: нулевая длина объясняется', () => {
+  const r = search([covered], { ...SEC, sectionLength: 0 });
+  assert.equal(r.status, 'impossible');
+  assert.ok(r.message);
+});
+
+test('длина секции: типовые вагоны проходят при 7 980 мм и зазоре 1000…3000', () => {
+  for (const w of WAGON_TYPES.slice(0, 6)) {
+    const r = search([w], SEC);
+    assert.equal(r.status, 'ok', `${w.name}: ${r.status}`);
+    assert.deepEqual(r.best.lengths, [7980, 7980]);
+  }
+});
+
 // ── Производительность ─────────────────────────────────────────────────────
 test('перебор 8 вагонов укладывается в разумное время', () => {
   const t = Date.now();

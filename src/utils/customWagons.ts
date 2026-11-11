@@ -110,7 +110,11 @@ export function loadCustomWagons(): WagonType[] {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return [];
-    return parseCustomWagons(raw).wagons;
+    const parsed = parseCustomWagons(raw).wagons;
+    // Одно и то же имя даёт один id: старые файлы с дублями не должны
+    // порождать повторяющиеся строки в общем списке.
+    const byId = new Map(parsed.map((w) => [w.id, w]));
+    return [...byId.values()];
   } catch {
     // приватный режим или запрет хранилища — просто начинаем с пустого списка
     return [];
@@ -125,13 +129,80 @@ export function saveCustomWagons(wagons: WagonType[]): void {
   }
 }
 
-/** Скачивание текстового файла с вагонами. */
-export function downloadCustomWagons(wagons: WagonType[]): void {
-  const blob = new Blob([serializeCustomWagons(wagons)], { type: 'text/plain;charset=utf-8' });
+/** Результат сохранения: файл записан в выбранное место, скачан, отменён или ошибка. */
+export type SaveFileResult = 'saved' | 'downloaded' | 'canceled' | 'error';
+
+/** Объектный URL и якорь прошлого скачивания — убираем при следующем сохранении. */
+let lastObjectUrl: string | null = null;
+let lastAnchor: HTMLAnchorElement | null = null;
+
+/** Обычное скачивание файла в папку загрузок. */
+function downloadTextFile(text: string): void {
+  // Ссылки на данные и якорь держим живыми до следующего сохранения: если
+  // браузер спрашивает «куда сохранить», он читает их уже после того, как
+  // пользователь выбрал папку, и ранняя уборка даёт пустой файл.
+  if (lastObjectUrl) URL.revokeObjectURL(lastObjectUrl);
+  if (lastAnchor) lastAnchor.remove();
+
+  const blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = 'moy-vagony.txt';
+  a.rel = 'noopener';
+  a.style.display = 'none';
+  document.body.appendChild(a);
   a.click();
-  URL.revokeObjectURL(url);
+
+  lastObjectUrl = url;
+  lastAnchor = a;
+}
+
+/**
+ * Сохранение своих вагонов в файл.
+ *
+ * В Chrome/Edge открывается системный диалог «Сохранить как», где можно
+ * выбрать папку и имя файла. Если записать в выбранное место не удалось
+ * (например, папка защищена политикой) или диалог недоступен, файл
+ * скачивается обычным способом — данные не теряются.
+ */
+export async function saveCustomWagonsToFile(wagons: WagonType[]): Promise<SaveFileResult> {
+  const text = serializeCustomWagons(wagons);
+  const bytes = new TextEncoder().encode(text);
+
+  if (typeof window.showSaveFilePicker === 'function') {
+    let handle: FileSystemFileHandle | null = null;
+    try {
+      handle = await window.showSaveFilePicker({
+        suggestedName: 'moy-vagony.txt',
+        types: [{ description: 'Текстовый файл', accept: { 'text/plain': ['.txt'] } }],
+      });
+    } catch (err) {
+      // Пользователь закрыл диалог — это не ошибка, повторно не скачиваем.
+      if (err instanceof DOMException && err.name === 'AbortError') return 'canceled';
+      // Сам диалог недоступен (политика браузера, iframe) — обычная загрузка.
+      handle = null;
+    }
+
+    if (handle) {
+      let written = false;
+      try {
+        const writable = await handle.createWritable();
+        // Запись «записью» с явной позицией понимают все реализации API.
+        await writable.write({ type: 'write', position: 0, data: bytes });
+        await writable.close();
+        // Перечитываем файл: пустой значит, что запись не дошла.
+        const file = await handle.getFile();
+        written = file.size > 0;
+      } catch {
+        written = false;
+      }
+      if (written) return 'saved';
+      // Записать в выбранное место не вышло — пустой файл за результат не
+      // выдаём и сохраняем данные обычным скачиванием.
+    }
+  }
+
+  downloadTextFile(text);
+  return 'downloaded';
 }

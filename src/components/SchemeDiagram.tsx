@@ -25,8 +25,6 @@ const RED = '#b91c1c'; // нарушение
 const AMBER = '#b45309'; // запретная зона
 const GREEN = '#047857'; // норма
 const VIOLET = '#6d28d9'; // тележка сцепленного вагона
-const GRID_A = '#e6f1fb';
-const GRID_B = '#cfe1f4';
 
 const FS = "'PT Sans Narrow','Arial Narrow',Arial,sans-serif";
 const DIM_FS = "'Georgia','Times New Roman',serif";
@@ -49,8 +47,27 @@ const S = 1.6;
    отступают от плоскостей сцепок на вылет автосцепки. */
 const OVERHANG = 400;
 
-/** Колесо в профиле: бандаж, гребень, ступица, спицы, осевой знак. */
-function Wheel({ cx, cy, r, bad, ghost }: { cx: number; cy: number; r: number; bad?: boolean; ghost?: boolean }) {
+/**
+ * Линия обреза: сцепленный вагон уходит за край листа, поэтому его дальняя
+ * грань не дорисовывается, а заменяется тонкой волнистой линией.
+ */
+function CutLine({ x, y1, y2, stroke }: { x: number; y1: number; y2: number; stroke: string }) {
+  const h = Math.max(1, y2 - y1);
+  const amp = Math.min(2.6, Math.max(1.2, h / 7));
+  const seg = 4;
+  const step = h / seg;
+  let up = true;
+  let d = `M ${x} ${y1}`;
+  for (let i = 0; i < seg; i++) {
+    const ya = y1 + i * step;
+    const yb = ya + step;
+    d += ` Q ${x + (up ? amp : -amp)} ${(ya + yb) / 2} ${x} ${yb}`;
+    up = !up;
+  }
+  return <path d={d} fill="none" stroke={stroke} strokeWidth={1.1} />;
+}
+
+/** Колесо в профиле: бандаж, гребень, ступица, спицы, осевой знак. */function Wheel({ cx, cy, r, bad, ghost }: { cx: number; cy: number; r: number; bad?: boolean; ghost?: boolean }) {
   const stroke = bad ? RED : ghost ? THIN : TEAL;
   return (
     <g opacity={ghost ? 0.5 : 1}>
@@ -141,35 +158,23 @@ function Coupler({ x, y, dir, sY }: { x: number; y: number; dir: 1 | -1; sY: num
   );
 }
 
-/** Символ разрыва — обрывок габарита за пределами листа. */
-function BreakMark({ x, y, h }: { x: number; y: number; h: number }) {
-  return (
-    <path
-      d={`M ${x - 4} ${y - h / 2} L ${x + 4} ${y - h / 3} L ${x - 4} ${y} L ${x + 4} ${y + h / 3} L ${x - 4} ${y + h / 2}`}
-      fill="none"
-      stroke={THIN}
-      strokeWidth={1.2}
-    />
-  );
-}
-
 /** Выноска наименования: линия к точке на кузове, полка, имя и подпись под ним. */
 function Callout({
   x, y, sx, sy, dir, text, sub, color = INK,
 }: {
   x: number; y: number; sx: number; sy: number; dir: 1 | -1; text: string; sub?: string; color?: string;
 }) {
-  const w = Math.max(54, text.length * 6.6, (sub?.length ?? 0) * 5.2);
+  const w = Math.max(54, text.length * 7.2, (sub?.length ?? 0) * 5.6);
   return (
     <g>
       <polyline points={`${x},${y} ${sx},${sy}`} fill="none" stroke={color} strokeWidth={0.8} />
       <line x1={sx} y1={sy} x2={sx + dir * w} y2={sy} stroke={color} strokeWidth={0.8} />
       <circle cx={x} cy={y} r={1.8} fill={color} />
-      <text x={sx + dir * 5} y={sy - 5} fontSize={11.5} fontWeight={600} fontFamily={FS} fill={color} textAnchor={dir === 1 ? 'start' : 'end'}>
+      <text x={sx + dir * 5} y={sy - 5} fontSize={13.5} fontWeight={600} fontFamily={FS} fill={color} textAnchor={dir === 1 ? 'start' : 'end'}>
         {text}
       </text>
       {sub && (
-        <text x={sx + dir * 5} y={sy - 17} fontSize={8.5} fontFamily={FS} fill={LINE} textAnchor={dir === 1 ? 'start' : 'end'}>
+        <text x={sx + dir * 5} y={sy - 20} fontSize={10.5} fontFamily={FS} fill={LINE} textAnchor={dir === 1 ? 'start' : 'end'}>
           {sub}
         </text>
       )}
@@ -212,7 +217,18 @@ function Dim({
       <polygon points={`${b},${y} ${b - tip},${y - half} ${b - tip},${y + half}`} stroke="none" />
       <line x1={a} y1={y - 4} x2={a} y2={y + 4} strokeWidth={0.9} />
       <line x1={b} y1={y - 4} x2={b} y2={y + 4} strokeWidth={0.9} />
-      <text x={(a + b) / 2} y={textY} fontSize={fs} fontStyle="italic" fontFamily={DIM_FS} textAnchor="middle" stroke="none">
+      <text
+        x={(a + b) / 2}
+        y={textY}
+        fontSize={fs}
+        fontStyle="italic"
+        fontFamily={DIM_FS}
+        textAnchor="middle"
+        stroke="#ffffff"
+        strokeWidth={3}
+        strokeLinejoin="round"
+        paintOrder="stroke"
+      >
         {label}
       </text>
     </g>
@@ -262,7 +278,7 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
     const worldMin = Math.min(0, cx - wagon.couplerMm / 2, gl.bogieAxles[0] - 760) - 420;
     const worldMax = Math.max(secEndW, cx + wagon.couplerMm / 2, gr.bogieAxles[1] + 760) + 420;
 
-    const padX = 64;
+    const padX = 20;
     const avail = width - 2 * padX;
     const sX = Math.min(avail / (worldMax - worldMin), 0.075);
     const offX = padX + Math.max(0, (avail - (worldMax - worldMin) * sX) / 2);
@@ -272,7 +288,7 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
     /* Вертикальная компоновка листа */
       const topBand = 140;
  // выноски + размерные цепи C / B / b
-    const bodyTop = 18 + topBand;
+    const bodyTop = 8 + topBand;
     const railHeadY = bodyTop + ROOF * sY;
     const wheelCy = railHeadY - WHEEL_R * sY;
     const frameBot = railHeadY - (BODY_FLOOR - FRAME_H) * sY;
@@ -281,26 +297,22 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
     const deckBot = railHeadY + DECK_H * sY;
     const foundBot = deckBot + FOUND_H * sY;
 
-    const dimY1 = foundBot + 26; // вылет от крайней оси до конца платформы
-    const dimY2 = dimY1 + 26; // ширины секций + зазоры между ними
-    const dimY3 = dimY2 + 30; // общий габарит L
-    // Пояса запаса m вынесены под всю размерную цепочку: полоса платформы
-    // слишком тонка (вертикаль сжата в S раз), а на уровне колёс текст
-    // наливался на ось, бандаж и штриховку балласта.
-    // В левом поясе — размеры от левой кромки секции, в правом — от правой,
-    // иначе размеры соседних секций перекрываются.
-    const mRow1 = dimY3 + 26;
-    const mRow2 = mRow1 + 24;
-    const noteY = mRow2 + 34;
-    // Рамка SVG: y=16..height-16. Легенда занимает noteY + 17 + (n-1)*14,
-    // нужен запас ~12px ниже последнего символа.
-    const height = noteY + 16 + 17 + (LEGEND.length - 1) * 14 + 12;
+    const dimY1 = foundBot + 26; // секции и зазор между ними (+ зазоры до соседей)
+    const dimY2 = dimY1 + 28; // общий габарит L
+    // Запас m вынесен под размерную цепочку L одной линией: у каждой секции
+    // два размера (до левой и до правой кромки), они не пересекаются,
+    // потому что стоят у противоположных концов секции.
+    const mRow = dimY2 + 28;
+    const noteY = mRow + 34;
+    // Рамка SVG: y=8..height-8. Легенда занимает noteY + 19 + (n-1)*15,
+    // нужен запас ~10px ниже последней строки до рамки.
+    const height = noteY + 8 + 19 + (LEGEND.length - 1) * 15 + 13;
 
     return {
       WHEEL_R, RAIL_H, DECK_H, FOUND_H, axles, report, gl, gr,
       nextRight, nextLeft, worldMin, worldMax, sX, sY, X, railHeadY, wheelCy,
       frameBot, frameTop, bodyBot, bodyTop, deckBot, foundBot,
-      dimY1, dimY2, dimY3, mRow1, mRow2, noteY, height,
+      dimY1, dimY2, mRow, noteY, height,
     };
   }, [evaluation, wagon, nextWagon, cx, sections, wagonReports, nextChecks, width]);
 
@@ -308,7 +320,7 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
     WHEEL_R, RAIL_H, DECK_H, FOUND_H, axles, report, gl, gr,
     nextRight, nextLeft, worldMin, worldMax, sX, sY, X, railHeadY, wheelCy,
     frameBot, frameTop, bodyBot, bodyTop, deckBot, foundBot,
-    dimY1, dimY2, dimY3, mRow1, mRow2, noteY, height,
+    dimY1, dimY2, mRow, noteY, height,
   } = m;
 
   // Плоскости сцепок — внешние торцы коронок автосцепок, по ним отмеряется C
@@ -323,8 +335,9 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
   const bodyLeft = frameLeft + OVERHANG * sX;
   const bodyRight = frameRight - OVERHANG * sX;
   const bogieCenters = [cx - wagon.baseMm / 2, cx + wagon.baseMm / 2];
-  const firstAxleX = axles[0];
-  const lastAxleX = axles[axles.length - 1];
+  // Размер b (колёсная база тележки) стоит в середине кузова: там подпись
+  // не теснится с C и B и не выходит за крышу.
+  const bDimY = (bodyTop + bodyBot) / 2;
   const secStart = sections[0]?.start ?? 0;
   const secEnd = sections[sections.length - 1]?.end ?? 0;
 
@@ -337,7 +350,7 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
   const axlesOnDeck = (x: number) => sections.some((s) => x >= s.start && x <= s.end);
 
   /** Внутренняя граница рамки листа — до неё дорисовывается сцепленный вагон. */
-  const INNER = 26;
+  const INNER = 18;
 
   /**
    * Геометрия сцепленного вагона. Кузов и рама дорисовываются до внутренней
@@ -363,18 +376,13 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
 
   /** Ширина плашки выноски — нужна, чтобы не вынести подпись за рамку. */
   const calloutW = (text: string, sub?: string) =>
-    Math.max(54, text.length * 6.6, (sub?.length ?? 0) * 5.2);
+    Math.max(54, text.length * 7.2, (sub?.length ?? 0) * 5.6);
 
   const pat = (n: string) => `p${uid}-${n}`;
 
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} xmlns="http://www.w3.org/2000/svg" className="max-w-full h-auto">
       <defs>
-        <pattern id={pat('grid')} width="25" height="25" patternUnits="userSpaceOnUse">
-          <rect width="25" height="25" fill="#fbfdff" />
-          <path d="M5 0V25 M10 0V25 M15 0V25 M20 0V25 M0 5H25 M0 10H25 M0 15H25 M0 20H25" stroke={GRID_A} strokeWidth="0.6" />
-          <path d="M0 0H25 M0 0V25" stroke={GRID_B} strokeWidth="0.9" />
-        </pattern>
         <pattern id={pat('conc')} width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
           <line x1="0" y1="0" x2="0" y2="9" stroke={BLUE} strokeWidth="0.7" opacity="0.5" />
           <circle cx="4.5" cy="4.5" r="0.5" fill={BLUE} opacity="0.45" />
@@ -395,19 +403,12 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
 
       {/* Лист, миллиметровка, рамка */}
       <rect x={0} y={0} width={width} height={height} fill="#ffffff" />
-      <rect x={18} y={18} width={width - 36} height={height - 36} fill={`url(#${pat('grid')})`} />
-      <rect x={18} y={18} width={width - 36} height={height - 36} fill="none" stroke={INK} strokeWidth={2.2} />
-      <rect x={24} y={24} width={width - 48} height={height - 48} fill="none" stroke={INK} strokeWidth={0.6} opacity={0.5} />
+      <rect x={8} y={8} width={width - 16} height={height - 16} fill="none" stroke={INK} strokeWidth={0.9} />
 
-      {/* Балласт, шпалы, рельсовая линия */}
+      {/* Балласт и рельсовая линия: рельс идёт непрерывно, как за кромками
+          платформы, так и в зазоре между секциями. Шпалы не рисуем. */}
       <rect x={X(worldMin) + 8} y={railHeadY} width={Math.max(0, X(worldMax) - X(worldMin) - 16)} height={RAIL_H * sY} fill={`url(#${pat('ballast')})`} opacity={0.55} />
       <rect x={X(worldMin) + 8} y={railHeadY + RAIL_H * sY} width={Math.max(0, X(worldMax) - X(worldMin) - 16)} height={Math.max(0, foundBot - railHeadY - RAIL_H * sY)} fill={`url(#${pat('ballast')})`} opacity={0.4} />
-      {sections.slice(0, -1).map((s, i) => {
-        const a = X(s.end);
-        const b = X(sections[i + 1].start);
-        const n = Math.max(2, Math.round((b - a) / 9));
-        return Array.from({ length: n }).map((_, k) => <rect key={`sl${i}-${k}`} x={a + ((b - a) * (k + 0.5)) / n - 3} y={railHeadY} width={6} height={RAIL_H * sY} fill="#57534e" opacity={0.85} />);
-      })}
       <line x1={X(worldMin) + 8} y1={railHeadY} x2={X(worldMax) - 8} y2={railHeadY} stroke={INK} strokeWidth={2} />
 
       {/* Секции платформы */}
@@ -426,7 +427,18 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
                 <rect x={x + w - bw} y={railHeadY} width={bw} height={DECK_H * sY} fill={`url(#${pat('forbid')})`} />
               </>
             )}
-            <text x={x + w / 2} y={railHeadY + 14} fontSize={9} fontFamily={FS} fill={BLUE} textAnchor="middle">
+            <text
+              x={x + w / 2}
+              y={railHeadY + 15}
+              fontSize={11}
+              fontFamily={FS}
+              fill={BLUE}
+              textAnchor="middle"
+              stroke="#ffffff"
+              strokeWidth={2.6}
+              strokeLinejoin="round"
+              paintOrder="stroke"
+            >
               секция {s.index + 1}
             </text>
           </g>
@@ -463,27 +475,49 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
           );
         })}
 
-      {/* Сцепленные вагоны: штриховой кузов дорисован до рамки листа,
-          линия разрыва стоит внутри листа — за ней виден кусок вагона. */}
+      {/* Сцепленные вагоны: штриховой кузов дорисован до края листа и обрезан
+          волнистой линией — так видно, что вагон продолжается за чертежом. */}
       {([gl, gr] as const).map((g, i) => {
         const dir = i === 0 ? -1 : 1;
         const ok = i === 0 ? nextLeft?.ok !== false : nextRight?.ok !== false;
         const stroke = ok ? THIN : VIOLET;
         const b = ghostBox(g, dir);
-        const w = Math.max(0, b.x1 - b.x0);
         const farCenter = g.cNext + dir * (nextWagon.baseMm / 2);
         const farA = X(farCenter - nextWagon.bogieMm / 2);
         const farB = X(farCenter + nextWagon.bogieMm / 2);
         const farShown = b.cut && farA > INNER + 6 && farB < width - INNER - 6;
-        const ribs = Math.max(0, Math.floor(w / 46) - 1);
+        // У обрезанного вагона рама не должна вылезать за линию обреза.
+        const fs = b.cut && dir === -1 ? b.xFar : b.f0;
+        const fe = b.cut && dir === 1 ? b.xFar : b.f1;
         return (
           <g key={`gw${i}`} opacity={0.6}>
-            <rect x={b.x0} y={bodyTop} width={w} height={bodyBot - bodyTop} fill="none" stroke={stroke} strokeWidth={1.1} strokeDasharray="7 4" />
-            <rect x={b.f0} y={frameTop} width={Math.max(0, b.f1 - b.f0)} height={Math.max(2, frameBot - frameTop)} fill="none" stroke={stroke} strokeWidth={1} strokeDasharray="7 4" />
-            {Array.from({ length: ribs }).map((_, k) => {
-              const x = b.x0 + (w * (k + 1)) / (ribs + 1);
-              return <line key={`grib${i}-${k}`} x1={x} y1={bodyTop + 2} x2={x} y2={bodyBot - 2} stroke={stroke} strokeWidth={0.5} strokeDasharray="5 4" opacity={0.5} />;
-            })}
+            {b.cut ? (
+              <>
+                {/* Кузов обрезан краем листа: дальней грани нет, вместо неё линия обреза */}
+                <path
+                  d={`M ${b.xFar} ${bodyTop} H ${b.xNear} V ${bodyBot} H ${b.xFar}`}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth={1.1}
+                  strokeDasharray="7 4"
+                />
+                <path
+                  d={`M ${fs} ${frameTop} H ${fe} M ${fs} ${frameBot} H ${fe}`}
+                  fill="none"
+                  stroke={stroke}
+                  strokeWidth={1}
+                  strokeDasharray="7 4"
+                />
+                {/* Одна линия обреза на кузов и раму — иначе на тонкой раме
+                    получается отдельный обрубок. */}
+                <CutLine x={b.xFar} y1={bodyTop} y2={frameBot} stroke={stroke} />
+              </>
+            ) : (
+              <>
+                <rect x={b.x0} y={bodyTop} width={Math.max(0, b.x1 - b.x0)} height={bodyBot - bodyTop} fill="none" stroke={stroke} strokeWidth={1.1} strokeDasharray="7 4" />
+                <rect x={b.f0} y={frameTop} width={Math.max(0, b.f1 - b.f0)} height={Math.max(2, frameBot - frameTop)} fill="none" stroke={stroke} strokeWidth={1} strokeDasharray="7 4" />
+              </>
+            )}
             <Bogie ax1={X(g.bogieAxles[0])} ax2={X(g.bogieAxles[1])} cy={wheelCy} sY={sY} sX={sX} ghost bad={!ok} />
             <Wheel cx={X(g.bogieAxles[0])} cy={wheelCy} r={WHEEL_R * sY} ghost bad={!ok} />
             <Wheel cx={X(g.bogieAxles[1])} cy={wheelCy} r={WHEEL_R * sY} ghost bad={!ok} />
@@ -494,26 +528,12 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
                 <Wheel cx={farB} cy={wheelCy} r={WHEEL_R * sY} ghost bad={!ok} />
               </>
             )}
-            {b.cut && (
-              <BreakMark
-                x={dir === -1 ? Math.min(b.border + 46, b.xNear - 30) : Math.max(b.border - 46, b.xNear + 30)}
-                y={(bodyTop + bodyBot) / 2}
-                h={Math.max(28, (bodyBot - bodyTop) * 0.5)}
-              />
-            )}
           </g>
         );
       })}
 
-      {/* Кузов */}
+      {/* Кузов — только внешний контур, без внутренних рёбер и створок */}
       <rect x={bodyLeft} y={bodyTop} width={bodyRight - bodyLeft} height={bodyBot - bodyTop} fill="#ffffff" stroke={TEAL} strokeWidth={2.2} />
-      <rect x={bodyLeft + 3} y={bodyTop + 3} width={Math.max(0, bodyRight - bodyLeft - 6)} height={Math.max(0, bodyBot - bodyTop - 6)} fill="none" stroke={TEAL} strokeWidth={0.6} opacity={0.45} />
-      {Array.from({ length: 9 }).map((_, i) => {
-        const x = bodyLeft + ((bodyRight - bodyLeft) * (i + 1)) / 10;
-        return <line key={`rib${i}`} x1={x} y1={bodyTop + 2} x2={x} y2={bodyBot - 2} stroke={TEAL} strokeWidth={0.5} opacity={0.3} />;
-      })}
-      <rect x={(bodyLeft + bodyRight) / 2 - 13} y={bodyTop + 8} width={26} height={Math.max(0, bodyBot - bodyTop - 10)} fill="none" stroke={TEAL} strokeWidth={0.9} opacity={0.55} />
-      <line x1={(bodyLeft + bodyRight) / 2} y1={bodyTop + 8} x2={(bodyLeft + bodyRight) / 2} y2={bodyBot - 2} stroke={TEAL} strokeWidth={0.7} opacity={0.55} />
 
       {/* Рама и автосцепки */}
       <rect x={frameLeft} y={frameTop} width={frameRight - frameLeft} height={Math.max(2, frameBot - frameTop)} fill="#ffffff" stroke={TEAL} strokeWidth={1.7} />
@@ -529,10 +549,9 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
         <Wheel key={i} cx={X(x)} cy={wheelCy} r={WHEEL_R * sY} bad={axleBad(x)} />
       ))}
 
-      {/* Центровые линии */}
-      <line x1={X(cx)} y1={bodyTop - 56} x2={X(cx)} y2={foundBot + 12} stroke={INK} strokeWidth={0.8} strokeDasharray="18 4 2 4" opacity={0.65} />
+      {/* Центровые линии — только под кузовом: внутри вагона лишних линий нет */}
       {bogieCenters.map((c, i) => (
-        <line key={`cl${i}`} x1={X(c)} y1={frameTop - 34} x2={X(c)} y2={railHeadY + 8} stroke={INK} strokeWidth={0.7} strokeDasharray="11 3 2 3" opacity={0.45} />
+        <line key={`cl${i}`} x1={X(c)} y1={frameTop} x2={X(c)} y2={railHeadY + 8} stroke={INK} strokeWidth={0.7} strokeDasharray="11 3 2 3" opacity={0.45} />
       ))}
 
       {/* Верхние размеры вагона: C, B, b */}
@@ -551,44 +570,39 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
           <Ext x={x} y1={bodyTop - 8} y2={bodyTop - 80} />
         </g>
       ))}
-      <Dim x1={couplerLeft} x2={couplerRight} y={bodyTop - 76} label={`C = ${mm(wagon.couplerMm)}`} />
-      <text
-        x={(couplerLeft + couplerRight) / 2}
-        y={bodyTop - 61}
-        fontSize={9}
-        fontStyle="italic"
-        fontFamily={DIM_FS}
-        fill={LINE}
-        textAnchor="middle"
-      >
-        по осям сцепок
-      </text>
+      <Dim x1={couplerLeft} x2={couplerRight} y={bodyTop - 76} label={`C = ${mm(wagon.couplerMm)}`} fs={14} />
       {bogieCenters.map((c, i) => (
-        <Ext key={`be${i}`} x={X(c)} y1={frameTop - 2} y2={bodyTop - 52} dashed />
+        <Ext key={`be${i}`} x={X(c)} y1={frameTop} y2={bodyTop - 52} dashed />
       ))}
-      <Dim x1={X(bogieCenters[0])} x2={X(bogieCenters[1])} y={bodyTop - 48} label={`B = ${mm(wagon.baseMm)}`} color={TEAL} fs={11} />
-      <Ext x={X(bogieCenters[1] - wagon.bogieMm / 2)} y1={frameTop - 2} y2={bodyTop - 26} dashed />
-      <Ext x={X(bogieCenters[1] + wagon.bogieMm / 2)} y1={frameTop - 2} y2={bodyTop - 26} dashed />
-      <Dim x1={X(bogieCenters[1] - wagon.bogieMm / 2)} x2={X(bogieCenters[1] + wagon.bogieMm / 2)} y={bodyTop - 22} label={`b = ${mm(wagon.bogieMm)}`} color={TEAL} fs={10} />
+      <Dim x1={X(bogieCenters[0])} x2={X(bogieCenters[1])} y={bodyTop - 48} label={`B = ${mm(wagon.baseMm)}`} color={TEAL} fs={13} />
+      <Ext x={X(bogieCenters[1] - wagon.bogieMm / 2)} y1={frameTop} y2={bDimY} dashed />
+      <Ext x={X(bogieCenters[1] + wagon.bogieMm / 2)} y1={frameTop} y2={bDimY} dashed />
+      <Dim x1={X(bogieCenters[1] - wagon.bogieMm / 2)} x2={X(bogieCenters[1] + wagon.bogieMm / 2)} y={bDimY} label={`b = ${mm(wagon.bogieMm)}`} color={TEAL} fs={12} />
 
-      {/* Нижняя размерная цепочка */}
-      <Ext x={X(firstAxleX)} y1={wheelCy + WHEEL_R * sY} y2={dimY1} />
-      <Ext x={X(lastAxleX)} y1={wheelCy + WHEEL_R * sY} y2={dimY1} />
+      {/* Нижняя размерная цепочка: секции и зазор, ниже — общий габарит L */}
       {sections.map((s) => (
         <React.Fragment key={`ext${s.index}`}>
-          <Ext x={X(s.start)} y1={foundBot} y2={dimY3} />
-          <Ext x={X(s.end)} y1={foundBot} y2={dimY3} />
+          <Ext x={X(s.start)} y1={foundBot} y2={dimY2} />
+          <Ext x={X(s.end)} y1={foundBot} y2={dimY2} />
         </React.Fragment>
       ))}
-      <Dim x1={X(firstAxleX)} x2={X(secStart)} y={dimY1} label={mm(secStart - firstAxleX)} color={TEAL} fs={11} />
-      <Dim x1={X(lastAxleX)} x2={X(secEnd)} y={dimY1} label={mm(secEnd - lastAxleX)} color={TEAL} fs={11} />
       {sections.map((s, i) => (
-        <Dim key={`dim${i}`} x1={X(s.start)} x2={X(s.end)} y={dimY2} label={mm(s.end - s.start)} />
+        <Dim key={`dim${i}`} x1={X(s.start)} x2={X(s.end)} y={dimY1} label={mm(s.end - s.start)} fs={13} />
       ))}
       {sections.slice(0, -1).map((s, i) => (
-        <Dim key={`gdim${i}`} x1={X(s.end)} x2={X(sections[i + 1].start)} y={dimY2} label={mm(sections[i + 1].start - s.end)} color={AMBER} fs={11} />
+        <Dim
+          key={`gdim${i}`}
+          x1={X(s.end)}
+          x2={X(sections[i + 1].start)}
+          y={dimY1}
+          label={mm(sections[i + 1].start - s.end)}
+          color={AMBER}
+          fs={13}
+        />
       ))}
-      {sections.length > 0 && <Dim x1={X(secStart)} x2={X(secEnd)} y={dimY3} label={`L = ${mm(secEnd - secStart)} — габарит платформы`} />}
+      {sections.length > 0 && (
+        <Dim x1={X(secStart)} x2={X(secEnd)} y={dimY2} label={`L = ${mm(secEnd - secStart)}`} fs={14} />
+      )}
 
       {/* Отметки осей колёс на поверхности платформы: треугольник на боковой
           грани секции в плане оси + размер от кромки до ближайшей оси.
@@ -604,8 +618,8 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
         <line key={`apx${i}`} x1={X(x)} y1={railHeadY + 12} x2={X(x)} y2={foundBot} stroke={LINE} strokeWidth={0.6} strokeDasharray="3 2" opacity={0.5} />
       ))}
       {/* Запас m от каждой кромки секции до ближайшей оси.
-          Подписи вынесены в два пояса под всю размерную цепочку, потому что
-          сама полоса платформы в вертикальном масштабе сливается с колёсами. */}
+          Подписи вынесены в два пояса под размерную цепочку L, чтобы
+          не накладываться на кромки секций и штриховку. */}
       {sections.map((s, si) => {
         const onSec = axles.filter((x) => x >= s.start - 0.5 && x <= s.end + 0.5);
         if (onSec.length === 0) return null;
@@ -615,32 +629,61 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
         const okR = s.end - nearRight >= margin;
         return (
           <React.Fragment key={`edge${si}`}>
-            {/* colored leader only below the dim chain, to keep that zone clean */}
-            <line x1={X(nearLeft)} y1={dimY3} x2={X(nearLeft)} y2={mRow1} stroke={okL ? GREEN : RED} strokeWidth={0.7} />
-            <line x1={X(nearRight)} y1={dimY3} x2={X(nearRight)} y2={mRow2} stroke={okR ? GREEN : RED} strokeWidth={0.7} />
-            <Dim x1={X(s.start)} x2={X(nearLeft)} y={mRow1} label={`m = ${mm(nearLeft - s.start)}`} color={okL ? GREEN : RED} fs={10} />
-            <Dim x1={X(nearRight)} x2={X(s.end)} y={mRow2} label={`m = ${mm(s.end - nearRight)}`} color={okR ? GREEN : RED} fs={10} />
+            <line x1={X(nearLeft)} y1={dimY2} x2={X(nearLeft)} y2={mRow} stroke={okL ? GREEN : RED} strokeWidth={0.7} />
+            <line x1={X(nearRight)} y1={dimY2} x2={X(nearRight)} y2={mRow} stroke={okR ? GREEN : RED} strokeWidth={0.7} />
+            <Dim x1={X(s.start)} x2={X(nearLeft)} y={mRow} label={`m = ${mm(nearLeft - s.start)}`} color={okL ? GREEN : RED} fs={12} />
+            <Dim x1={X(nearRight)} x2={X(s.end)} y={mRow} label={`m = ${mm(s.end - nearRight)}`} color={okR ? GREEN : RED} fs={12} />
           </React.Fragment>
         );
       })}
 
-      {/* Зазор до тележки сцепленного вагона */}
+      {/* Зазор до тележки сцепленного вагона — в общей цепочке с секциями */}
       {/* Зазор отложен от БЛИЖНЕЙ оси передней тележки соседа: именно она
           первая въезжает на платформу, и geometry.ts считает clearance по ней.
           От дальней оси размер был бы завышен ровно на b. */}
-      {nextRight && nextRight.ok && <Dim x1={X(Math.min(...gr.bogieAxles))} x2={X(secEnd)} y={railHeadY + 16} label={`зазор ${mm(nextRight.minClearance)}`} color={VIOLET} above={false} fs={10} />}
-      {nextLeft && nextLeft.ok && <Dim x1={X(secStart)} x2={X(Math.max(...gl.bogieAxles))} y={railHeadY + 16} label={`зазор ${mm(nextLeft.minClearance)}`} color={VIOLET} above={false} fs={10} />}
+      {nextRight && nextRight.ok && (
+        <>
+          <Ext x={X(Math.min(...gr.bogieAxles))} y1={railHeadY} y2={dimY1} color={VIOLET} dashed />
+          <Dim
+            x1={X(secEnd)}
+            x2={X(Math.min(...gr.bogieAxles))}
+            y={dimY1}
+            label={`зазор ${mm(nextRight.minClearance)}`}
+            color={VIOLET}
+            fs={12}
+          />
+        </>
+      )}
+      {nextLeft && nextLeft.ok && (
+        <>
+          <Ext x={X(Math.max(...gl.bogieAxles))} y1={railHeadY} y2={dimY1} color={VIOLET} dashed />
+          <Dim
+            x1={X(secStart)}
+            x2={X(Math.max(...gl.bogieAxles))}
+            y={dimY1}
+            label={`зазор ${mm(nextLeft.minClearance)}`}
+            color={VIOLET}
+            fs={12}
+          />
+        </>
+      )}
 
-      {/* Наименования вагонов */}
-      <Callout
-        x={X(cx) - (bodyRight - bodyLeft) * 0.28}
-        y={bodyTop}
-        sx={X(cx) - (bodyRight - bodyLeft) * 0.28}
-        sy={bodyTop - 104}
-        dir={-1}
-        text={wagon.name}
-        sub="вагон на платформе"
-      />
+      {/* Название вагона на платформе — над левой частью кузова, без выноски:
+          так подпись не пересекает размерные линии C, B и b. */}
+      <text
+        x={bodyLeft + 4}
+        y={bodyTop - 98}
+        fontFamily={FS}
+        fontSize={14}
+        fontWeight={600}
+        fill={INK}
+        textAnchor="start"
+      >
+        {wagon.name}
+      </text>
+      <text x={bodyLeft + 4} y={bodyTop - 113} fontFamily={FS} fontSize={10.5} fill={LINE} textAnchor="start">
+        вагон на платформе
+      </text>
       {(() => {
         const bl = ghostBox(gl, -1);
         const br = ghostBox(gr, 1);
@@ -649,22 +692,22 @@ const SchemeDiagram: React.FC<Props> = ({ evaluation, wagon, nextWagon, margin, 
         const axR = (br.xNear + br.x1) / 2;
         return (
           <>
-            <Callout x={axL} y={bodyTop} sx={Math.max(axL, INNER + w + 8)} sy={bodyTop - 26} dir={-1} text={nextWagon.name} sub="сцепленный вагон" />
-            <Callout x={axR} y={bodyTop} sx={Math.min(axR, width - INNER - w - 8)} sy={bodyTop - 26} dir={1} text={nextWagon.name} sub="сцепленный вагон" />
+            <Callout x={axL} y={bodyTop} sx={Math.max(axL, INNER + w + 16)} sy={bodyTop - 93} dir={-1} text={nextWagon.name} sub="сцепленный вагон" />
+            <Callout x={axR} y={bodyTop} sx={Math.min(axR, width - INNER - w - 16)} sy={bodyTop - 93} dir={1} text={nextWagon.name} sub="сцепленный вагон" />
           </>
         );
       })()}
 
       {/* Условные обозначения */}
-      <text x={46} y={noteY} fontFamily={FS} fontSize={9} fontWeight={700} letterSpacing={0.8} fill={LINE}>
+      <text x={46} y={noteY} fontFamily={FS} fontSize={10.5} fontWeight={700} letterSpacing={0.8} fill={LINE}>
         УСЛОВНЫЕ ОБОЗНАЧЕНИЯ
       </text>
       {LEGEND.map((r, i) => (
-        <text key={r.s} y={noteY + 17 + i * 14} fontFamily={FS} fontSize={9.5} fill={LINE}>
-          <tspan x={46} fontFamily={DIM_FS} fontStyle="italic" fontSize={11.5} fontWeight={700} fill={r.c}>
+        <text key={r.s} y={noteY + 19 + i * 15} fontFamily={FS} fontSize={11} fill={LINE}>
+          <tspan x={46} fontFamily={DIM_FS} fontStyle="italic" fontSize={13} fontWeight={700} fill={r.c}>
             {r.s}
           </tspan>
-          <tspan x={64}>— {r.d}</tspan>
+          <tspan x={66}>— {r.d}</tspan>
         </text>
       ))}
     </svg>

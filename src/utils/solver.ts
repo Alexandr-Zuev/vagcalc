@@ -35,6 +35,12 @@ export function search(
     return emptyResult(0, 'Отметьте хотя бы один тип вагона.');
   }
 
+  // Режим интерфейса: задана точная длина секции. Секций всегда две,
+  // а зазор между ними перебирается в диапазоне gapMin…gapMax.
+  if (params.sectionLength !== undefined) {
+    return searchFixedSection(wagons, params, params.sectionLength);
+  }
+
   const {
     sectionCount: N,
     equalSections,
@@ -144,6 +150,81 @@ export function search(
     evaluation: bestEval,
     alternatives: top.slice(1),
     perfect,
+    status: statusOf(bestEval, acceptable(bestEval)),
+    evaluated,
+    capped,
+  };
+}
+
+/* ────────────────────────────────────────
+   Подбор при заданной длине секции
+   ──────────────────────────────────────── */
+
+/**
+ * Режим интерфейса: пользователь задаёт длину каждой из двух секций,
+ * а расчёт перебирает зазор между ними в диапазоне gapMin…gapMax.
+ * Полная длина платформы получается как 2 × length + зазор.
+ */
+function searchFixedSection(wagons: WagonType[], params: SearchParams, length: number): SearchResult {
+  if (!Number.isFinite(length) || length <= 0) {
+    return emptyResult(0, `Длина секции должна быть больше нуля (сейчас ${length} мм).`);
+  }
+
+  const { gapMin, gapMax, gapStep, margin, marginFloor, totalMax } = params;
+  const Gvals = genRange(gapMin, gapMax, gapStep);
+  if (Gvals.length === 0) {
+    return emptyResult(
+      0,
+      `Диапазон зазоров пуст: нужно «от» ≤ «до» (сейчас ${gapMin}…${gapMax} мм) и шаг > 0 (${gapStep} мм).`,
+    );
+  }
+
+  const geometryFeasible = (e: Evaluation) => e.currentFailures === 0 && e.nextFailures === 0;
+  const acceptable = (e: Evaluation) =>
+    geometryFeasible(e) &&
+    Number.isFinite(e.minCurrentMargin) &&
+    e.minCurrentMargin >= Math.min(marginFloor, margin);
+
+  let evaluated = 0;
+  let capped = false;
+  const top: { candidate: Candidate; evaluation: Evaluation }[] = [];
+  const seen = new Set<string>();
+
+  const pushTop = (gaps: number[]) => {
+    const lengths = [length, length];
+    const total = totalPlatformLength(lengths, gaps);
+    if (total > totalMax) return;
+    const key = `${lengths.join(',')}:${gaps.join(',')}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    top.push({ candidate: { lengths, gaps, total }, evaluation: evaluate(lengths, gaps, wagons, margin) });
+    top.sort(sorter);
+    if (top.length > TOP_KEEP) top.length = TOP_KEEP;
+  };
+
+  for (const G of Gvals) {
+    if (evaluated++ >= MAX_EVAL) {
+      capped = true;
+      break;
+    }
+    pushTop([G]);
+  }
+
+  const best = top[0]?.candidate ?? null;
+  if (!best) {
+    return emptyResult(
+      evaluated,
+      `Ни один зазор из диапазона ${gapMin}…${gapMax} мм не уложился в ограничение полной длины ${totalMax} мм. Уменьшите длину секции или диапазон зазора.`,
+      capped,
+    );
+  }
+
+  const bestEval = top[0].evaluation;
+  return {
+    best,
+    evaluation: bestEval,
+    alternatives: top.slice(1),
+    perfect: bestEval.ok,
     status: statusOf(bestEval, acceptable(bestEval)),
     evaluated,
     capped,
